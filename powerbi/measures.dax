@@ -1,0 +1,211 @@
+// DAX measures for the MF Risk Monitor report
+// Put them in an empty table called _Measures (Enter data -> one blank column -> load -> hide column).
+// Display folders in brackets.
+
+// ================= [Snapshot]  numbers calculated in MySQL (sp_refresh_snapshot) =================
+// Category medians come from the warehouse on purpose: they're computed over ALL funds,
+// so RLS can't change them. A median done in DAX would only see the RM's own funds.
+
+Snapshot Date =
+MAX ( fact_risk_snapshot[as_of_date] )
+
+Funds Tracked =
+VAR d = [Snapshot Date]
+RETURN
+    CALCULATE ( DISTINCTCOUNT ( fact_risk_snapshot[fund_key] ), fact_risk_snapshot[as_of_date] = d )
+
+Red Alerts =
+VAR d = [Snapshot Date]
+RETURN
+    CALCULATE ( COUNTROWS ( fact_risk_snapshot ), fact_risk_snapshot[as_of_date] = d, fact_risk_snapshot[alert_level] = "Red" ) + 0
+
+Amber Alerts =
+VAR d = [Snapshot Date]
+RETURN
+    CALCULATE ( COUNTROWS ( fact_risk_snapshot ), fact_risk_snapshot[as_of_date] = d, fact_risk_snapshot[alert_level] = "Amber" ) + 0
+
+% Funds on Alert =
+DIVIDE ( [Red Alerts] + [Amber Alerts], [Funds Tracked] )
+
+Red Alerts Last Month End =
+VAR d = [Snapshot Date]
+VAR prev =
+    CALCULATE (
+        MAX ( fact_risk_snapshot[as_of_date] ),
+        REMOVEFILTERS ( dim_date ),
+        fact_risk_snapshot[as_of_date] <= EOMONTH ( d, -1 )
+    )
+RETURN
+    CALCULATE (
+        COUNTROWS ( fact_risk_snapshot ),
+        REMOVEFILTERS ( dim_date ),
+        fact_risk_snapshot[as_of_date] = prev,
+        fact_risk_snapshot[alert_level] = "Red"
+    ) + 0
+
+Red Alerts Change =
+[Red Alerts] - [Red Alerts Last Month End]
+
+// one helper per snapshot column, all following the same pattern
+Fund 1Y Return =
+VAR d = [Snapshot Date]
+RETURN CALCULATE ( AVERAGE ( fact_risk_snapshot[ret_1y] ), fact_risk_snapshot[as_of_date] = d )
+
+Fund 3Y CAGR =
+VAR d = [Snapshot Date]
+RETURN CALCULATE ( AVERAGE ( fact_risk_snapshot[cagr_3y] ), fact_risk_snapshot[as_of_date] = d )
+
+Fund 1Y Volatility =
+VAR d = [Snapshot Date]
+RETURN CALCULATE ( AVERAGE ( fact_risk_snapshot[vol_1y] ), fact_risk_snapshot[as_of_date] = d )
+
+Fund 1Y Max Drawdown =
+VAR d = [Snapshot Date]
+RETURN CALCULATE ( AVERAGE ( fact_risk_snapshot[max_drawdown_1y] ), fact_risk_snapshot[as_of_date] = d )
+
+Fund Sharpe 1Y =
+VAR d = [Snapshot Date]
+RETURN CALCULATE ( AVERAGE ( fact_risk_snapshot[sharpe_1y] ), fact_risk_snapshot[as_of_date] = d )
+
+Category Median 1Y Return =
+VAR d = [Snapshot Date]
+RETURN CALCULATE ( AVERAGE ( fact_risk_snapshot[cat_median_ret_1y] ), fact_risk_snapshot[as_of_date] = d )
+
+Category Median Volatility =
+VAR d = [Snapshot Date]
+RETURN CALCULATE ( AVERAGE ( fact_risk_snapshot[cat_median_vol_1y] ), fact_risk_snapshot[as_of_date] = d )
+
+1Y Return vs Category =
+[Fund 1Y Return] - [Category Median 1Y Return]
+
+Volatility vs Category =
+[Fund 1Y Volatility] - [Category Median Volatility]
+
+Quartile Label =
+VAR d = [Snapshot Date]
+VAR qt = CALCULATE ( SELECTEDVALUE ( fact_risk_snapshot[ret_1y_quartile] ), fact_risk_snapshot[as_of_date] = d )
+RETURN IF ( ISBLANK ( qt ), "n/a", "Q" & qt )
+
+Alert Level =
+VAR d = [Snapshot Date]
+RETURN CALCULATE ( SELECTEDVALUE ( fact_risk_snapshot[alert_level], "-" ), fact_risk_snapshot[as_of_date] = d )
+
+// use in conditional formatting -> Format style: Field value
+Alert Colour =
+SWITCH ( [Alert Level], "Red", "#C0392B", "Amber", "#E08E0B", "Green", "#2E8B57", "#9AA5B1" )
+
+// ================= [Period]  calculated in DAX for whatever dates the user picks =================
+// These need one fund in context (deep-dive page). The date slicer drives them.
+
+Period Start =
+MIN ( fact_nav_daily[nav_date] )
+
+Period End =
+MAX ( fact_nav_daily[nav_date] )
+
+Period Days =
+DATEDIFF ( [Period Start], [Period End], DAY )
+
+NAV Start =
+VAR s = [Period Start]
+RETURN CALCULATE ( SUM ( fact_nav_daily[nav] ), dim_date[full_date] = s )
+
+NAV End =
+VAR e = [Period End]
+RETURN CALCULATE ( SUM ( fact_nav_daily[nav] ), dim_date[full_date] = e )
+
+Period Return =
+IF ( HASONEVALUE ( dim_fund[fund_key] ), DIVIDE ( [NAV End], [NAV Start] ) - 1 )
+
+// factsheet convention: absolute up to 1 year, CAGR beyond
+Period Return Annualised =
+VAR r = [Period Return]
+VAR n = [Period Days]
+RETURN IF ( n > 365, ( 1 + r ) ^ DIVIDE ( 365, n ) - 1, r )
+
+Period Volatility =
+IF ( HASONEVALUE ( dim_fund[fund_key] ), STDEV.S ( fact_nav_daily[daily_return] ) * SQRT ( 252 ) )
+
+// Risk-free NAV sits in its own table linked only to dim_date, so RLS on fund houses never hides it
+Risk-free Return Annualised =
+VAR s = [Period Start]
+VAR e = [Period End]
+VAR n = [Period Days]
+VAR navS = CALCULATE ( MAX ( 'Risk Free NAV'[nav] ), REMOVEFILTERS ( dim_date ), 'Risk Free NAV'[nav_date] = s )
+VAR navE = CALCULATE ( MAX ( 'Risk Free NAV'[nav] ), REMOVEFILTERS ( dim_date ), 'Risk Free NAV'[nav_date] = e )
+VAR r = DIVIDE ( navE, navS ) - 1
+RETURN IF ( n > 365, ( 1 + r ) ^ DIVIDE ( 365, n ) - 1, r )
+
+// for periods under a year this compares an absolute return with an annualised vol,
+// same simplification most factsheet tools make - shown with a tooltip on the page
+Period Sharpe =
+DIVIDE ( [Period Return Annualised] - [Risk-free Return Annualised], [Period Volatility] )
+
+Period Max Drawdown =
+IF (
+    HASONEVALUE ( dim_fund[fund_key] ),
+    VAR t =
+        ADDCOLUMNS (
+            SUMMARIZE ( fact_nav_daily, dim_date[full_date] ),
+            "@nav", CALCULATE ( SUM ( fact_nav_daily[nav] ) )
+        )
+    VAR withPeak =
+        ADDCOLUMNS (
+            t,
+            "@peak",
+                VAR d = dim_date[full_date]
+                RETURN MAXX ( FILTER ( t, dim_date[full_date] <= d ), [@nav] )
+        )
+    RETURN MINX ( withPeak, DIVIDE ( [@nav], [@peak] ) - 1 )
+)
+
+// ================= [Trend]  from fact_nav_rolling =================
+Rolling 1Y Volatility =
+AVERAGE ( fact_nav_rolling[rolling_1y_vol] )
+
+Rolling 1Y Return =
+AVERAGE ( fact_nav_rolling[rolling_1y_return] )
+
+Drawdown =
+AVERAGE ( fact_nav_rolling[drawdown] )
+
+// comparison line on the deep-dive chart. NB: under RLS this only sees the RM's funds,
+// which is why the cards use the warehouse medians instead
+Category Rolling Vol (visible funds) =
+VAR cat = SELECTEDVALUE ( dim_fund[sub_category] )
+RETURN
+    CALCULATE (
+        MEDIANX ( VALUES ( dim_fund[fund_key] ), [Rolling 1Y Volatility] ),
+        REMOVEFILTERS ( dim_fund ),
+        dim_fund[sub_category] = cat
+    )
+
+// ================= [AI] =================
+Anomalies Last 7 Days =
+VAR d = [Snapshot Date]
+RETURN CALCULATE ( COUNTROWS ( fact_anomaly ), REMOVEFILTERS ( dim_date ), fact_anomaly[nav_date] > d - 7 ) + 0
+
+High Severity Anomalies =
+CALCULATE ( COUNTROWS ( fact_anomaly ), fact_anomaly[severity] = "High" ) + 0
+
+Fund Note =
+SELECTEDVALUE ( 'AI Notes'[note_text], "No note - this fund isn't flagged." )
+
+Note Source =
+VAR s = SELECTEDVALUE ( 'AI Notes'[source] )
+RETURN IF ( ISBLANK ( s ), BLANK (), "Written by " & s & " from the numbers above" )
+
+// ================= [Pipeline] =================
+Data As Of =
+CALCULATE ( MAX ( fact_nav_daily[nav_date] ), REMOVEFILTERS ( dim_date ) )
+
+Last Load Status =
+VAR lastRun = CALCULATE ( MAX ( Pipeline[run_id] ), REMOVEFILTERS ( Pipeline ) )
+RETURN CALCULATE ( SELECTEDVALUE ( Pipeline[status] ), Pipeline[run_id] = lastRun )
+
+Last Load Rows =
+VAR lastRun = CALCULATE ( MAX ( Pipeline[run_id] ), REMOVEFILTERS ( Pipeline ) )
+RETURN CALCULATE ( SUM ( Pipeline[rows_inserted] ), Pipeline[run_id] = lastRun )
+
+Days Since Last NAV =
+DATEDIFF ( [Data As Of], TODAY (), DAY )

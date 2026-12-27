@@ -1,0 +1,69 @@
+# pipeline settings
+# put machine-specific overrides in config/config.local.toml (git-ignored)
+
+[api]
+base_url = "https://api.mfapi.in"
+timeout_seconds = 30
+max_retries = 4            # retries on timeouts and 5xx/429 errors
+backoff_seconds = 2        # wait 2s, 4s, 8s, 16s between retries
+max_workers = 4            # parallel requests; keep this small, it's a free service
+pause_seconds = 0.2        # small pause after each call, to be polite
+
+[database]
+# local MySQL 8. password comes from the MF_DB_PASSWORD environment variable, not from here
+host = "localhost"
+port = 3306
+dbname = "mf_risk"
+user = "mf_etl"        # ETL account (read/write). Power BI uses the read-only mf_bi account
+
+[universe]
+plan = "Direct"
+option = "Growth"
+# SEBI categories to track, exactly as AMFI names them in the API's scheme_category field
+categories = [
+  "Equity Scheme - Large Cap Fund",
+  "Equity Scheme - Mid Cap Fund",
+  "Equity Scheme - Small Cap Fund",
+  "Equity Scheme - Large & Mid Cap Fund",
+  "Equity Scheme - Multi Cap Fund",
+  "Equity Scheme - Flexi Cap Fund",
+  "Equity Scheme - Focused Fund",
+  "Equity Scheme - Value Fund",
+  "Equity Scheme - Contra Fund",
+  "Equity Scheme - ELSS",
+  "Hybrid Scheme - Aggressive Hybrid Fund",
+  "Hybrid Scheme - Dynamic Asset Allocation or Balanced Advantage",
+]
+# Words that rule a scheme out by its name alone, before any per-scheme API call.
+# Fund names don't reliably say their category ("Bluechip", "Top 100", "Emerging Equity"),
+# so the real category check uses the API's scheme_category field afterwards.
+exclude_keywords = [
+  "regular", "idcw", "dividend", "bonus", "segregated", "fmp", "fixed maturity", "interval",
+  "etf", "fund of fund", "fof", "index", "nifty", "sensex", "target maturity",
+  "liquid", "overnight", "money market", "gilt", "duration", "floater", "bond", "debt",
+  "credit risk", "banking & psu", "banking and psu", "arbitrage", "savings", "treasury",
+]
+# A scheme with no NAV in this many days is treated as closed or merged
+stale_after_days = 30
+
+[risk_free]
+# Liquid fund used as the risk-free rate for Sharpe and Sortino.
+# 119568 = Aditya Birla Sun Life Liquid Fund - Direct Plan - Growth. Check the code
+# with GET /mf/search?q=liquid before the first run and change it if needed.
+scheme_code = 119568
+
+[storage]
+raw_dir = "data/raw"       # gzipped API responses, one folder per run
+log_dir = "data/logs"
+
+[ai]
+# anomaly detection
+lookback_days = 120        # history used for each fund's "normal" range
+z_threshold = 4.0          # robust z-score above this = anomaly (6+ = High)
+report_days = 30           # keep anomalies from the last N days
+# note writer: "ollama" (free, runs on the laptop), "gemini" (free tier, needs GEMINI_API_KEY) or "template"
+provider = "ollama"
+ollama_url = "http://localhost:11434"
+ollama_model = "llama3.2"
+gemini_model = "gemini-2.5-flash"   # check the current free-tier model name in Google AI Studio
+max_notes = 60             # cap per run so a bad market day doesn't take forever
