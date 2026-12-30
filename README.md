@@ -20,15 +20,15 @@ Personal project. The "wealth firm" in the brief is made up; all fund data is re
 
 **Executive summary** - how many funds are flagged, by category and fund house, and risk against return for every fund.
 
-![Executive summary page](docs/images/executive-summary.png)
+![Executive summary page](docs/images/executive_summary.png)
 
 **Risk alerts** - the funds that need attention, and how the number of Red alerts has moved.
 
-![Risk alerts page](docs/images/risk-alerts.png)
+![Risk alerts page](docs/images/risk_alerts.png)
 
 **Fund detail** - one fund over any period: NAV, volatility against its category, falls from peak, and its note.
 
-![Fund detail page](docs/images/fund-detail.png)
+![Fund detail page](docs/images/fund_detail.png)
 
 ## Architecture
 
