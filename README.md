@@ -66,7 +66,6 @@ src/metrics.py            rolling metrics + snapshot refresh
 src/ai_insights.py        anomaly detection, LLM notes with checks
 src/run_all.py            runs the three steps in order, asks for the password and API key
 powerbi/measures.dax      all DAX measures
-powerbi/theme-formatted.json  report theme (theme.json is the first version)
 docs/                     business brief, setup, Power BI build notes
 tests/                    mock API + mock LLM, end-to-end test script
 ```

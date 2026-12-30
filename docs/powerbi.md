@@ -1,7 +1,7 @@
 # Power BI build notes
 
 The .pbix isn't in the repo (it holds the data).
-Measures: `powerbi/measures.dax`. Theme: `powerbi/theme-formatted.json`.
+Measures: `powerbi/measures.dax`.
 
 Sections 1-4 are what's built. Sections 5-7 are the plan for publishing it and aren't set up yet.
 
@@ -51,7 +51,7 @@ Create the `_Measures` table and paste the measures from `measures.dax`. Format:
 
 ## 4. Pages
 
-Apply the theme first: View -> Themes -> Browse for themes -> `theme-formatted.json`.
+Colours used on every page: navy headings (#1F4E79), light grey page background, white cards.
 
 **Page 1 - Executive summary**
 - Cards: Funds Tracked, Red Alerts, Amber Alerts, % Funds on Alert, Snapshot Date, Last Load Status
