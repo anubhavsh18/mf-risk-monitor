@@ -16,6 +16,20 @@ Personal project. The "wealth firm" in the brief is made up; all fund data is re
 - Writes a short note per flagged fund with an LLM (Gemini, or Ollama locally) - numbers come from SQL, the note is checked against them before it's saved
 - Power BI: executive summary, risk alerts, fund detail
 
+## The report
+
+**Executive summary** - how many funds are flagged, by category and fund house, and risk against return for every fund.
+
+![Executive summary page](docs/images/executive-summary.png)
+
+**Risk alerts** - the funds that need attention, and how the number of Red alerts has moved.
+
+![Risk alerts page](docs/images/risk-alerts.png)
+
+**Fund detail** - one fund over any period: NAV, volatility against its category, falls from peak, and its note.
+
+![Fund detail page](docs/images/fund-detail.png)
+
 ## Architecture
 
 ```
