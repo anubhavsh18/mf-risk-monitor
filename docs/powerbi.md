@@ -1,7 +1,9 @@
 # Power BI build notes
 
-Report file: `powerbi/MF_Risk_Monitor.pbix` (not in the repo - too big, and it holds data).
-Measures: `powerbi/measures.dax`. Theme: `powerbi/theme.json`.
+The .pbix isn't in the repo (it holds the data).
+Measures: `powerbi/measures.dax`. Theme: `powerbi/theme-formatted.json`.
+
+Sections 1-4 are what's built. Sections 5-7 are the plan for publishing it and aren't set up yet.
 
 ## 1. Connect
 
@@ -17,8 +19,8 @@ Tables to load:
 | dim_date | dim_date | Mark as date table on `full_date` |
 | dim_fund | dim_fund | merge in AMC + category names (step 2) |
 | dim_amc, dim_category | - | only used for the merge, then *Enable load* off |
-| fact_nav_daily | fact_nav_daily | incremental refresh (step 5) |
-| fact_nav_rolling | fact_nav_rolling | incremental refresh (step 5) |
+| fact_nav_daily | fact_nav_daily | |
+| fact_nav_rolling | fact_nav_rolling | |
 | fact_risk_snapshot | fact_risk_snapshot | |
 | fact_anomaly | fact_anomaly | |
 | vw_ai_note_latest | AI Notes | |
@@ -49,33 +51,30 @@ Create the `_Measures` table and paste the measures from `measures.dax`. Format:
 
 ## 4. Pages
 
-Apply the theme first: View -> Themes -> Browse for themes -> `theme.json`.
+Apply the theme first: View -> Themes -> Browse for themes -> `theme-formatted.json`.
 
 **Page 1 - Executive summary**
-- Cards: Funds Tracked, Red Alerts (with Red Alerts Change as reference label), Amber Alerts, % Funds on Alert, Data As Of, Last Load Status
-- Matrix: rows `dim_fund[sub_category]`, values Funds Tracked, Category Median 1Y Return, Category Median Volatility, Red Alerts, Amber Alerts. Conditional formatting on the alert columns.
-- Scatter: X = Fund 1Y Volatility, Y = Fund 1Y Return, details = `dim_fund[fund_short_name]`, legend = `fact_risk_snapshot[alert_level]`. Set colours to the theme red/amber/green. This one chart answers "who's taking more risk for less return".
-- Bar: Red + Amber alerts by `dim_fund[amc_name]`
-- Slicers: asset class, sub category
+- Cards: Funds Tracked, Red Alerts, Amber Alerts, % Funds on Alert, Snapshot Date, Last Load Status
+- Table by category: Funds Tracked, Category Median 1Y Return, Category Median Volatility, Red Alerts, Amber Alerts
+- Scatter: X = Fund 1Y Volatility, Y = Fund 1Y Return, one dot per fund, legend = `fact_risk_snapshot[alert_level]`. This one chart answers "who's taking more risk for less return".
+- Bar: Red + Amber alerts by fund house
+- Slicers: asset class, category
 
-**Page 2 - Fund deep-dive** (drill-through page, drill-through field `dim_fund[fund_short_name]`)
-- Date slicer (between) on `dim_date[full_date]`, default last 3 years
-- Cards: Period Return Annualised, Period Volatility, Period Sharpe, Period Max Drawdown (these react to the date slicer), plus Quartile Label and Alert Level
-- Line: NAV over time (`fact_nav_daily[nav]`, log scale on)
-- Line: Rolling 1Y Volatility vs Category Rolling Vol (visible funds)
-- Area: Drawdown (underwater chart)
-- Table: fact_anomaly rows for the fund (date, move, category move, severity, explanation)
-- Card/text box: Fund Note + Note Source
+**Page 2 - Risk alerts**
+- Cards: Red Alerts, Amber Alerts, Red Alerts Change, % Funds on Alert, High Severity Anomalies
+- Bar: Red + Amber alerts by category. Line: Red Alerts by `fact_risk_snapshot[as_of_date]`
+- Table: fund, scheme code, Alert Level, Fund 1Y Return, Fund 1Y Volatility, 1Y Return vs Category, Fund Sharpe 1Y. Visual filter: Alert Level is Red or Amber. Font colour on Alert Level = field value Alert Colour
+- Fund Note for the fund selected in the table
+- Slicers: category, fund house
 
-**Page 3 - Risk alerts**
-- Table: fund, sub category, Alert Level, alert_reason, Fund 1Y Return, 1Y Return vs Category, Fund 1Y Volatility, Volatility vs Category, Quartile Label. Visual filter: Alert Level is Red or Amber. Background colour on Alert Level = field value Alert Colour.
-- Table: anomalies in the last 7 days with the AI note
-- Right-click a row -> Drill through -> Fund deep-dive
+**Page 3 - Fund detail**
+- Slicers: fund (single select) and date range on `dim_date[full_date]`
+- Cards: Alert Level, Period Return Annualised, Period Volatility, Period Sharpe, Period Max Drawdown (the last four react to the dates)
+- Lines: NAV over time, Rolling 1Y Volatility vs Category Rolling Vol (visible funds), Drawdown
+- Table: 1Y return and volatility vs the category median, and the return quartile
+- Fund Note
 
-**Page 4 - Pipeline health** (hidden from RMs via the page's visibility, optional)
-- Pipeline table (runs, status, rows, DQ issues), Days Since Last NAV card
-
-## 5. Incremental refresh
+## 5. Incremental refresh (planned)
 
 On **fact_nav_daily** and **fact_nav_rolling**:
 
@@ -91,7 +90,7 @@ On **fact_nav_daily** and **fact_nav_rolling**:
 
 Check the filter step folds (View Native Query). If it doesn't, incremental refresh still works but each partition reads the whole table first, so it's slower.
 
-## 6. Row-level security
+## 6. Row-level security (planned)
 
 Modeling -> Manage roles:
 
@@ -109,7 +108,7 @@ The filter on dim_fund flows to every fact table through the relationships. dim_
 
 Test: Modeling -> View as -> tick RM + Other user -> type one of the sample emails from `sql/04_users_and_rls.sql`. You should only see that RM's fund houses. Sharpe still works because the risk-free NAV isn't behind the AMC filter, and the category medians still match the Research view because they come from MySQL.
 
-## 7. Publishing (optional)
+## 7. Publishing (planned)
 
 Publishing needs a Power BI Pro or Premium Per User licence (a work/school account; Microsoft has offered free trials). Because MySQL is on the laptop, scheduled refresh in the Service needs the **on-premises data gateway (personal mode)** on the same machine, with Connector/NET installed. Schedule refresh for 8:00 AM, after the 7:00 AM load. Then assign users to the RM role in the dataset's Security settings.
 

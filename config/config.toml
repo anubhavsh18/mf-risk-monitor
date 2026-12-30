@@ -45,6 +45,14 @@ exclude_keywords = [
 ]
 # A scheme with no NAV in this many days is treated as closed or merged
 stale_after_days = 30
+# Scheme codes to leave out even though their name passes the filter above.
+# AMFI calls both of these "Direct Plan - Growth", but they are the payout (IDCW) options.
+# Their NAV drops on every payout, which looks like a loss and raises false alerts.
+# The real Growth options are 119589 (Sundaram) and 133035 (Kotak).
+exclude_scheme_codes = [
+  119588,   # Sundaram Small Cap Fund - payout option
+  119767,   # Kotak Aggressive Hybrid Fund - payout option
+]
 
 [risk_free]
 # Liquid fund used as the risk-free rate for Sharpe and Sortino.
@@ -62,8 +70,9 @@ lookback_days = 120        # history used for each fund's "normal" range
 z_threshold = 4.0          # robust z-score above this = anomaly (6+ = High)
 report_days = 30           # keep anomalies from the last N days
 # note writer: "ollama" (free, runs on the laptop), "gemini" (free tier, needs GEMINI_API_KEY) or "template"
-provider = "ollama"
+provider = "gemini"
 ollama_url = "http://localhost:11434"
 ollama_model = "llama3.2"
-gemini_model = "gemini-2.5-flash"   # check the current free-tier model name in Google AI Studio
+gemini_model = "gemini-3.5-flash-lite"   # check the current free-tier model name in Google AI Studio
+gemini_pause_seconds = 5   # gap between calls, keeps us under the free tier's per-minute limit
 max_notes = 60             # cap per run so a bad market day doesn't take forever

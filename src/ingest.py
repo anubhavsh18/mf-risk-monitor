@@ -38,6 +38,8 @@ RISK_TIER = {
 REVISION_WINDOW_DAYS = 10
 BATCH = 5000
 DATE_KEY = "YEAR({c}) * 10000 + MONTH({c}) * 100 + DAY({c})"
+# tables with a fund_key, children first so dim_fund can be deleted last
+FUND_TABLES = ("fund_ai_note", "fact_anomaly", "fact_risk_snapshot", "fact_nav_rolling", "fact_nav_daily")
 
 
 def short_name(name: str) -> str:
@@ -72,8 +74,11 @@ def weekday_skipped(last: date, latest: date) -> bool:
 
 def name_prefilter(schemes: list[dict], ucfg: dict) -> list[dict]:
     # cheap first pass on the name only. category check happens later on the API's meta
+    skip = set(ucfg.get("exclude_scheme_codes", []))
     out = []
     for s in schemes:
+        if int(s.get("schemeCode") or 0) in skip:
+            continue
         n = str(s.get("schemeName", "")).lower()
         if ucfg["plan"].lower() not in n or ucfg["option"].lower() not in n:
             continue
@@ -96,6 +101,34 @@ class Loader:
         self.api = MfApiClient(a["base_url"], a["timeout_seconds"], a["max_retries"],
                                a["backoff_seconds"], a["pause_seconds"], raw_dir)
         self.meta, self.navs, self.failed, self.dq = {}, [], [], []
+
+    def remove_excluded(self):
+        # schemes added to exclude_scheme_codes after they were loaded: take them out of the warehouse.
+        # run metrics.py --rebuild-snapshots afterwards, because category medians change too
+        rf = self.cfg["risk_free"]["scheme_code"]
+        codes = [c for c in self.cfg["universe"].get("exclude_scheme_codes", []) if c != rf]
+        if not codes:
+            return 0
+        marks = ", ".join(["%s"] * len(codes))
+        with self.conn.cursor() as cur:
+            cur.execute(f"SELECT fund_key, scheme_code, scheme_name FROM dim_fund WHERE scheme_code IN ({marks})", codes)
+            found = cur.fetchall()
+            if found:
+                keys = [r[0] for r in found]
+                kmarks = ", ".join(["%s"] * len(keys))
+                cur.execute("SELECT table_name FROM information_schema.tables WHERE table_schema = DATABASE()")
+                existing = {r[0] for r in cur.fetchall()}
+                for t in FUND_TABLES:
+                    if t in existing:
+                        cur.execute(f"DELETE FROM {t} WHERE fund_key IN ({kmarks})", keys)
+                cur.execute(f"DELETE FROM dim_fund WHERE fund_key IN ({kmarks})", keys)
+                cur.execute(f"""UPDATE etl_scheme_screen SET decision = 'rejected', reason = 'excluded in config'
+                                 WHERE scheme_code IN ({marks})""", codes)
+        self.conn.commit()
+        for _, code, name in found:
+            self.dq.append((code, "excluded_scheme", f"removed from warehouse: {name}"[:500]))
+            self.log.info("removed excluded scheme %s (%s)", code, name)
+        return len(found)
 
     # ---------- extract ----------
     def fetch_many(self, codes, fn):
@@ -314,6 +347,7 @@ def main():
     ld = Loader(cfg, conn, log, "full" if args.full else "incremental", args.limit)
     t0 = datetime.now()
     try:
+        ld.remove_excluded()
         if args.full:
             ld.discover(full=True)
         else:

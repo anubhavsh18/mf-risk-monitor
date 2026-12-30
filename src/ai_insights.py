@@ -25,6 +25,7 @@ import json
 import os
 import re
 import sys
+import time
 from pathlib import Path
 
 import numpy as np
@@ -34,18 +35,25 @@ import requests
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from common import ROOT, get_conn, load_config, run_sql_file, setup_logging  # noqa: E402
 
-PROMPT_VERSION = "v1"
+PROMPT_VERSION = "v3"
 ADVICE_WORDS = re.compile(r"\b(buy|sell|switch|exit|redeem|invest now|recommend\w*|should (?:hold|add))\b", re.I)
 
 PROMPT = """You are writing a short internal note for a relationship manager at an Indian wealth firm.
 Use ONLY the facts below. Do not add any number that is not in the facts. Write percentages exactly
-as given (one decimal). Write 3 to 4 plain sentences: what the flag is, how the fund compares with
-its category, and one line saying this is based on NAV history only. Do not give buy, sell or
-switch advice. No headings, no bullet points.
+as given (one decimal) and always with a % sign, like 4.7%. Don't copy the field names.
+Write 3 to 4 plain sentences: what the flag is, how the fund compares with its category (include its
+1-year return and the category median), and one line saying this is based on NAV history only.
+{extra}Do not give buy, sell or switch advice. No headings, no bullet points.
 
 Facts:
 {facts}
 """
+
+
+def build_prompt(facts):
+    # only ask about unusual moves when there is one, otherwise the note says "no move is present"
+    extra = "Also mention the latest of the recent_unusual_moves.\n" if facts.get("recent_unusual_moves") else ""
+    return PROMPT.format(extra=extra, facts=json.dumps(facts, indent=1))
 
 
 def q(conn, sql, args=None):
@@ -154,7 +162,7 @@ def template_note(f):
 
 
 def check_note(text, facts):
-    """Every percentage in the note must be one of the numbers we sent. No advice words."""
+    """Every percentage and every decimal in the note must be one of the numbers we sent. No advice words."""
     if ADVICE_WORDS.search(text):
         return False, "advice wording"
     allowed = set()
@@ -167,12 +175,35 @@ def check_note(text, facts):
             for x in v:
                 collect(x)
         elif isinstance(v, (int, float)) and not isinstance(v, bool):
-            allowed.add(round(abs(float(v)), 1))
+            allowed.update((round(abs(float(v)), 1), round(abs(float(v)), 2)))
+        elif isinstance(v, str):   # the alert reason has some too, e.g. "volatility in top 25%"
+            allowed.update(round(abs(float(x)), 1) for x in re.findall(r"(\d+(?:\.\d+)?)\s*%", v))
     collect(facts)
-    for num in re.findall(r"(-?\d+(?:\.\d+)?)\s*%", text):
-        if round(abs(float(num)), 1) not in allowed:
-            return False, f"number {num}% not in facts"
+    # any decimal, plus whole numbers followed by %, percent or pct
+    for num in re.findall(r"\d+\.\d+|\d+(?=\s*(?:%|per\s?cent\b|pct\b))", text, re.I):
+        if float(num) not in allowed:
+            return False, f"number {num} not in facts"
     return True, "ok"
+
+
+def ask_gemini(a, prompt, tries=4):
+    """One Gemini call. Waits and retries when the free tier says "too many requests" or Google is busy."""
+    key = os.getenv("GEMINI_API_KEY")
+    if not key:
+        raise RuntimeError("GEMINI_API_KEY is not set")
+    url = f"{a.get('gemini_url', 'https://generativelanguage.googleapis.com')}/v1beta/models/{a['gemini_model']}:generateContent"
+    for attempt in range(1, tries + 1):
+        r = requests.post(url, headers={"x-goog-api-key": key},
+                          json={"contents": [{"parts": [{"text": prompt}]}]}, timeout=60)
+        if r.status_code not in (429, 500, 502, 503, 504) or attempt == tries:
+            break
+        time.sleep(a.get("gemini_retry_seconds", 20) * attempt)   # 20s, 40s, 60s
+    r.raise_for_status()
+    parts = r.json()["candidates"][0]["content"]["parts"]
+    text = "".join(p.get("text", "") for p in parts if not p.get("thought")).strip()
+    if not text:
+        raise ValueError("empty reply")
+    return text
 
 
 def ask_llm(cfg, prompt):
@@ -184,13 +215,7 @@ def ask_llm(cfg, prompt):
         r.raise_for_status()
         return r.json()["response"].strip(), f"ollama:{a['ollama_model']}"
     if a["provider"] == "gemini":
-        key = os.environ["GEMINI_API_KEY"]
-        url = f"https://generativelanguage.googleapis.com/v1beta/models/{a['gemini_model']}:generateContent"
-        r = requests.post(url, headers={"x-goog-api-key": key},
-                          json={"contents": [{"parts": [{"text": prompt}]}],
-                                "generationConfig": {"temperature": 0.2}}, timeout=60)
-        r.raise_for_status()
-        return r.json()["candidates"][0]["content"]["parts"][0]["text"].strip(), f"gemini:{a['gemini_model']}"
+        return ask_gemini(a, prompt), f"gemini:{a['gemini_model']}"
     return None, "template"
 
 
@@ -207,7 +232,10 @@ def write_notes(conn, cfg, log):
     anom = q(conn, "SELECT fund_key, nav_date, daily_return, cat_median_return FROM fact_anomaly ORDER BY nav_date DESC")
     llm_down = cfg["ai"]["provider"] == "template"
     rows, used_llm, fell_back = [], 0, 0
-    for r in snap.itertuples():
+    pause = cfg["ai"].get("gemini_pause_seconds", 5) if cfg["ai"]["provider"] == "gemini" else 0
+    if not llm_down:
+        log.info("writing %d notes with %s", len(snap), cfg["ai"]["provider"])
+    for n, r in enumerate(snap.itertuples()):
         a = anom[anom.fund_key == r.fund_key].head(3)
         moves = [{"date": str(x.nav_date), "fund_move_pct": pct(x.daily_return),
                   "category_move_pct": pct(x.cat_median_return)} for x in a.itertuples()]
@@ -215,13 +243,20 @@ def write_notes(conn, cfg, log):
         text, source, ok, rejected = None, "template", True, False
         if not llm_down:
             try:
-                text, source = ask_llm(cfg, PROMPT.format(facts=json.dumps(facts, indent=1)))
+                if n and pause:
+                    time.sleep(pause)
+                if n and n % 10 == 0:
+                    log.info("  %d of %d done", n, len(snap))
+                text, source = ask_llm(cfg, build_prompt(facts))
                 ok, why = check_note(text, facts)
                 if ok:
                     used_llm += 1
                 else:
                     rejected = True
                     log.warning("note for %s failed check (%s), using template", r.fund_short_name, why)
+            except (KeyError, IndexError, ValueError) as e:  # one odd reply, carry on with the next fund
+                log.warning("unusable reply for %s (%r), using template", r.fund_short_name, e)
+                ok = False
             except Exception as e:  # LLM not running / quota etc - don't fail the pipeline over it
                 log.warning("LLM call failed (%s) - template notes for the rest of this run", e)
                 llm_down, ok = True, False

@@ -7,7 +7,7 @@
 - MySQL Connector/NET (for Power BI)
 - Power BI Desktop
 - Git
-- Optional: Ollama (ollama.com) for the AI notes, then `ollama pull llama3.2`
+- For the AI notes: a free Gemini API key from Google AI Studio. Or set `provider = "ollama"` in `config/config.toml`, install Ollama (ollama.com) and run `ollama pull llama3.2`. With neither, the notes use a fixed template
 
 ## Database
 
@@ -41,6 +41,8 @@ python src\metrics.py --full --backfill 36
 python src\ai_insights.py
 ```
 
+`ai_insights.py` reads the Gemini key from the `GEMINI_API_KEY` environment variable. Never put it in `config.toml`.
+
 Check in Workbench:
 
 ```sql
@@ -51,7 +53,18 @@ SELECT COUNT(*), MIN(nav_date), MAX(nav_date) FROM fact_nav_daily;
 SELECT fund_short_name, alert_level, alert_reason FROM vw_risk_latest WHERE alert_level <> 'Green';
 ```
 
-## Daily schedule
+## Later updates
+
+```bat
+python src\run_all.py                :: load new NAVs, recompute metrics, rewrite the notes
+python src\run_all.py --notes-only   :: only the anomalies and notes
+```
+
+It asks for the database password and the Gemini key (hidden while typing) if they aren't set as environment variables, and doesn't save them. Then click Refresh in Power BI.
+
+## Daily schedule (optional)
+
+The scheduled job can't ask for anything, so set `MF_DB_PASSWORD` and `GEMINI_API_KEY` with `setx` first.
 
 Task Scheduler -> Create Basic Task -> Daily 7:00 AM -> Start a program -> `scheduler\run_daily.bat`.
 In Properties tick "Run whether user is logged on or not" and, under Settings, "Run task as soon as possible after a scheduled start is missed". If the laptop was off for a few days the next run back-fills the missed days by itself.

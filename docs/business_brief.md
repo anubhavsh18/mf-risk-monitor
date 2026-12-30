@@ -29,13 +29,13 @@ A report refreshed every morning that shows which funds are riskier than their c
 
 In: open-ended Direct-Growth schemes in 12 SEBI categories (large, mid, small, large & mid, multi, flexi, focused, value, contra, ELSS, aggressive hybrid, balanced advantage), daily NAV from launch. One liquid fund as the risk-free proxy.
 
-Out (for now): holdings, AUM, expense ratios - not in the free NAV feed. No client data; RLS is shown with a sample RM-to-AMC mapping.
+Out (for now): holdings, AUM, expense ratios - not in the free NAV feed. No client data. Limiting each RM to their own fund houses is planned, not built yet - there's a sample RM-to-AMC mapping table for it.
 
 ## Data
 
 - Source: AMFI daily NAVs, via the free mfapi.in REST API (JSON, no key).
 - Endpoints: `/mf` (scheme list), `/mf/{code}` (full history + scheme details), `/mf/{code}/latest`.
-- AMFI publishes NAVs by late evening; the job runs at 7 AM.
+- AMFI publishes NAVs by late evening, so the job is meant to run the next morning.
 
 ## Rules used for flags
 

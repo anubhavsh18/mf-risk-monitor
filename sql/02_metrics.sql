@@ -170,6 +170,7 @@ BEGIN
            MAX(CASE WHEN metric = 'ret_1y' THEN n END)                    AS n,
            MAX(CASE WHEN metric = 'ret_1y'    AND p = 0.50 THEN v END)    AS med_ret,
            MAX(CASE WHEN metric = 'ret_1y'    AND p = 0.25 THEN v END)    AS p25_ret,
+           MAX(CASE WHEN metric = 'ret_1y'    AND p = 0.75 THEN v END)    AS p75_ret,
            MAX(CASE WHEN metric = 'cagr_3y'   AND p = 0.50 THEN v END)    AS med_cagr3,
            MAX(CASE WHEN metric = 'vol_1y'    AND p = 0.50 THEN v END)    AS med_vol,
            MAX(CASE WHEN metric = 'vol_1y'    AND p = 0.75 THEN v END)    AS p75_vol,
@@ -178,7 +179,7 @@ BEGIN
       FROM (SELECT l.category_key, q.metric, q.p, MAX(l.n) AS n,
                    MIN(l.val) + (1 + q.p * (MAX(l.n) - 1) - FLOOR(1 + q.p * (MAX(l.n) - 1))) * (MAX(l.val) - MIN(l.val)) AS v
               FROM tmp_long l
-              JOIN (SELECT 'ret_1y' AS metric, 0.50 AS p UNION ALL SELECT 'ret_1y', 0.25
+              JOIN (SELECT 'ret_1y' AS metric, 0.50 AS p UNION ALL SELECT 'ret_1y', 0.25 UNION ALL SELECT 'ret_1y', 0.75
                     UNION ALL SELECT 'cagr_3y', 0.50 UNION ALL SELECT 'vol_1y', 0.50 UNION ALL SELECT 'vol_1y', 0.75
                     UNION ALL SELECT 'mdd_1y', 0.50 UNION ALL SELECT 'sharpe_1y', 0.50) q
                 ON q.metric = l.metric
@@ -189,8 +190,7 @@ BEGIN
     DROP TEMPORARY TABLE IF EXISTS tmp_rank;
     CREATE TEMPORARY TABLE tmp_rank AS
     SELECT fund_key,
-           NTILE(4)       OVER (PARTITION BY category_key ORDER BY ret_1y DESC) AS q,
-           PERCENT_RANK() OVER (PARTITION BY category_key ORDER BY ret_1y)      AS pr
+           PERCENT_RANK() OVER (PARTITION BY category_key ORDER BY ret_1y) AS pr
       FROM fact_risk_snapshot WHERE as_of_date = v_as_of AND ret_1y IS NOT NULL;
 
     UPDATE fact_risk_snapshot s
@@ -200,7 +200,13 @@ BEGIN
            s.cat_median_ret_1y = b.med_ret, s.cat_p25_ret_1y = b.p25_ret, s.cat_median_cagr_3y = b.med_cagr3,
            s.cat_median_vol_1y = b.med_vol, s.cat_p75_vol_1y = b.p75_vol, s.cat_median_mdd_1y = b.med_mdd,
            s.cat_median_sharpe_1y = b.med_sharpe,
-           s.ret_1y_quartile = r.q, s.ret_1y_pct_rank = r.pr,
+           -- same cutoffs as flag_laggard, so "bottom 25%" and Q4 always agree.
+           -- NTILE(4) didn't: with 15 funds it puts only 3 in the last group, but 4 are below the 25% cutoff
+           s.ret_1y_quartile = CASE WHEN s.ret_1y > b.p75_ret  THEN 1
+                                    WHEN s.ret_1y >= b.med_ret THEN 2
+                                    WHEN s.ret_1y >= b.p25_ret THEN 3
+                                    WHEN s.ret_1y IS NOT NULL  THEN 4 END,
+           s.ret_1y_pct_rank = r.pr,
            s.flag_risk_drift = (s.vol_1y > b.p75_vol AND s.max_drawdown_1y < b.med_mdd),
            s.flag_laggard = (s.ret_1y < b.p25_ret AND COALESCE(s.cagr_3y < b.med_cagr3, TRUE)),
            s.flag_unrewarded_risk = (s.vol_1y > b.med_vol AND s.sharpe_1y < b.med_sharpe)

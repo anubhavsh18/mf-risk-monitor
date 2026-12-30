@@ -1,6 +1,7 @@
 // DAX measures for the MF Risk Monitor report
 // Put them in an empty table called _Measures (Enter data -> one blank column -> load -> hide column).
 // Display folders in brackets.
+// Formats: returns, volatility and drawdown 0.0%, Period Sharpe 0.00, NAV End #,0.00, counts 0.
 
 // ================= [Snapshot]  numbers calculated in MySQL (sp_refresh_snapshot) =================
 // Category medians come from the warehouse on purpose: they're computed over ALL funds,
@@ -189,7 +190,11 @@ High Severity Anomalies =
 CALCULATE ( COUNTROWS ( fact_anomaly ), fact_anomaly[severity] = "High" ) + 0
 
 Fund Note =
-SELECTEDVALUE ( 'AI Notes'[note_text], "No note - this fund isn't flagged." )
+IF (
+    HASONEVALUE ( dim_fund[fund_key] ),
+    SELECTEDVALUE ( 'AI Notes'[note_text], "No note - this fund isn't flagged." ),
+    "Select a fund to see its note."
+)
 
 Note Source =
 VAR s = SELECTEDVALUE ( 'AI Notes'[source] )
@@ -201,7 +206,8 @@ CALCULATE ( MAX ( fact_nav_daily[nav_date] ), REMOVEFILTERS ( dim_date ) )
 
 Last Load Status =
 VAR lastRun = CALCULATE ( MAX ( Pipeline[run_id] ), REMOVEFILTERS ( Pipeline ) )
-RETURN CALCULATE ( SELECTEDVALUE ( Pipeline[status] ), Pipeline[run_id] = lastRun )
+VAR s = CALCULATE ( SELECTEDVALUE ( Pipeline[status] ), Pipeline[run_id] = lastRun )
+RETURN IF ( NOT ISBLANK ( s ), UPPER ( LEFT ( s, 1 ) ) & LOWER ( MID ( s, 2, LEN ( s ) ) ) )
 
 Last Load Rows =
 VAR lastRun = CALCULATE ( MAX ( Pipeline[run_id] ), REMOVEFILTERS ( Pipeline ) )

@@ -4,6 +4,8 @@
     python src/metrics.py --full          recompute rolling metrics for all history
     python src/metrics.py --backfill 36   also month-end snapshots for the last 36 months,
                                           so the report can show how quartiles/alerts moved
+    python src/metrics.py --rebuild-snapshots   recompute every snapshot already stored
+                                          (needed after funds are added to or removed from the universe)
 
 Rolling metrics are done in pandas, the snapshot in SQL (sp_refresh_snapshot).
 I first wrote the rolling part as a MySQL window function with a 365-day RANGE frame,
@@ -88,6 +90,7 @@ def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--full", action="store_true", help="recompute rolling metrics for all history")
     ap.add_argument("--backfill", type=int, default=0, help="how many past month-ends to snapshot")
+    ap.add_argument("--rebuild-snapshots", action="store_true", help="recompute every snapshot already stored")
     args = ap.parse_args()
     cfg = load_config()
     log = setup_logging(cfg, "metrics")
@@ -109,6 +112,14 @@ def main():
             cur.execute("CALL sp_refresh_snapshot(%s)", (d,))
             conn.commit()
         log.info("back-filled %d month-end snapshots", args.backfill)
+
+    if args.rebuild_snapshots:
+        cur.execute("SELECT DISTINCT as_of_date FROM fact_risk_snapshot ORDER BY as_of_date")
+        dates = [r[0] for r in cur.fetchall()]
+        for d in dates:
+            cur.execute("CALL sp_refresh_snapshot(%s)", (d,))
+            conn.commit()
+        log.info("rebuilt %d stored snapshots", len(dates))
 
     t = time.time()
     cur.execute("CALL sp_refresh_snapshot(NULL)")
